@@ -366,6 +366,8 @@ export default function ProfilePage() {
     )
   }
 
+  const canEditOwnProfile = profile.role === 'admin'
+
   return (
     <div className="p-6">
       {/* Header */}
@@ -373,9 +375,13 @@ export default function ProfilePage() {
         <div className="flex items-center justify-between mb-2">
           <div>
             <h1 className="text-3xl font-bold text-slate-900 mb-2">My Profile</h1>
-            <p className="text-slate-600">View and manage your account information</p>
+            <p className="text-slate-600">
+              {canEditOwnProfile
+                ? 'View and manage your account information'
+                : 'View your account information. Contact the registration office to update your profile.'}
+            </p>
           </div>
-          {!editing ? (
+          {canEditOwnProfile && !editing ? (
             <button
               onClick={() => setEditing(true)}
               className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 transition-colors"
@@ -383,7 +389,7 @@ export default function ProfilePage() {
               <Edit2 className="w-4 h-4" />
               Edit Profile
             </button>
-          ) : (
+          ) : canEditOwnProfile ? (
             <div className="flex items-center gap-2">
               <button
                 onClick={handleCancel}
@@ -410,7 +416,7 @@ export default function ProfilePage() {
                 )}
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -446,7 +452,7 @@ export default function ProfilePage() {
                     <User className="w-16 h-16 text-white" />
                   </div>
                 )}
-                {editing && (
+                {canEditOwnProfile && editing && (
                   <button
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploadingPhoto}

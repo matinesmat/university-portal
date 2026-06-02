@@ -4,6 +4,9 @@ import { useState, useEffect } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { createSupabaseClient } from '@/lib/supabase/client'
+import { getDashboardPathForRole, getRoleLabel } from '@/lib/auth/roles'
+import type { UserRole } from '@/lib/supabase/types'
+import PublicPageBackground from '@/components/layout/PublicPageBackground'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -47,8 +50,23 @@ export default function LoginPage() {
       if (loginError) throw loginError
 
       if (data.user) {
-        // Redirect based on user role
-        router.push('/dashboard')
+        const { data: profile, error: profileError } = await supabase
+          .from('user_profiles')
+          .select('role, is_active')
+          .eq('id', data.user.id)
+          .single()
+
+        if (profileError || !profile?.role) {
+          throw new Error('Could not load your account profile. Please contact support.')
+        }
+
+        if (!profile.is_active) {
+          await supabase.auth.signOut()
+          throw new Error('Your account has been deactivated. Please contact the registration office.')
+        }
+
+        const path = getDashboardPathForRole(profile.role as UserRole)
+        router.push(`${path}?welcome=${encodeURIComponent(getRoleLabel(profile.role))}`)
       }
     } catch (err: any) {
       setError(err.message || 'Invalid email or password')
@@ -58,8 +76,8 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-white rounded-lg shadow-lg p-8">
+    <PublicPageBackground centered>
+      <div className="max-w-md w-full bg-white/95 backdrop-blur-sm rounded-xl shadow-2xl p-8 border border-white/20">
         <h1 className="text-3xl font-bold text-gray-900 mb-2">Sign In</h1>
         <p className="text-gray-600 mb-6">Welcome back to the university portal</p>
 
@@ -123,15 +141,15 @@ export default function LoginPage() {
 
           <div className="text-center mt-4">
             <p className="text-sm text-gray-600">
-              Don't have an account?{' '}
+              Need portal access?{' '}
               <Link href="/auth/signup" className="text-primary-600 hover:underline font-semibold">
-                Create one
+                Submit a request
               </Link>
             </p>
           </div>
         </form>
       </div>
-    </div>
+    </PublicPageBackground>
   )
 }
 

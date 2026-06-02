@@ -132,7 +132,7 @@ export default function TimetablePage() {
         <div className="flex items-center justify-between mb-2">
           <div>
             <h1 className="text-3xl font-bold text-slate-900 mb-2">My Timetable</h1>
-            <p className="text-slate-600">View your weekly class schedule</p>
+            <p className="text-slate-600">Weekly schedule for your enrolled courses</p>
           </div>
           <div className="flex items-center gap-2">
             <button

@@ -4,23 +4,33 @@ import { useState, useEffect, useRef } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { createSupabaseClient } from '@/lib/supabase/client'
 import { getUnreadNotificationsCount, getUserNotifications, markNotificationAsRead, markAllNotificationsAsRead } from '@/lib/supabase/queries'
-import type { UserProfile, Notification } from '@/lib/supabase/types'
+import type { UserProfile, Notification, UserRole } from '@/lib/supabase/types'
+import { getRedirectForUnauthorizedPath, getRoleLabel } from '@/lib/auth/roles'
+import { canAssignAdvisees } from '@/lib/auth/faculty-roles'
 import {
   LayoutDashboard,
+  Building2,
   BookOpen,
   Calendar,
+  CalendarRange,
   User,
   Settings,
   LogOut,
   GraduationCap,
   Users,
+  UserRound,
   FileText,
   BarChart3,
   Bell,
   Award,
   ClipboardList,
+  Layers,
+  ClipboardCheck,
+  UserCheck,
+  Shield,
   X,
-  Check
+  Check,
+  Inbox,
 } from 'lucide-react'
 
 export default function DashboardLayout({
@@ -60,15 +70,22 @@ export default function DashboardLayout({
 
       if (profileError) {
         console.error('Error loading profile:', profileError)
-      } else {
-        setProfile(profileData)
+        setLoading(false)
+        return
+      }
+
+      setProfile(profileData)
+
+      const redirectTo = getRedirectForUnauthorizedPath(pathname, profileData?.role as UserRole)
+      if (redirectTo && redirectTo !== pathname) {
+        router.replace(redirectTo)
       }
 
       setLoading(false)
     }
 
     loadUser()
-  }, [router])
+  }, [router, pathname])
 
   // Load notifications
   useEffect(() => {
@@ -130,34 +147,63 @@ export default function DashboardLayout({
     router.push('/auth/login')
   }
 
+  const isActive = (href: string) =>
+    pathname === href || (href !== '/dashboard' && pathname.startsWith(href + '/'))
+
   const getNavigationItems = () => {
     if (profile?.role === 'student') {
       return [
-        { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard', active: pathname === '/dashboard' },
-        { name: 'Course Registration', icon: BookOpen, href: '/dashboard/courses', active: pathname === '/dashboard/courses' },
-        { name: 'My Courses', icon: ClipboardList, href: '/dashboard/my-courses', active: pathname === '/dashboard/my-courses' },
-        { name: 'Timetable', icon: Calendar, href: '/dashboard/timetable', active: pathname === '/dashboard/timetable' },
-        { name: 'Grades', icon: Award, href: '/dashboard/grades', active: pathname === '/dashboard/grades' },
-        { name: 'Profile', icon: User, href: '/dashboard/profile', active: pathname === '/dashboard/profile' },
-      ]
-    } else if (profile?.role === 'faculty') {
-      return [
-        { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard', active: pathname === '/dashboard' },
-        { name: 'My Courses', icon: BookOpen, href: '/dashboard/courses', active: pathname === '/dashboard/courses' },
-        { name: 'Enrollments', icon: Users, href: '/dashboard/enrollments', active: pathname === '/dashboard/enrollments' },
-        { name: 'Schedule', icon: Calendar, href: '/dashboard/schedule', active: pathname === '/dashboard/schedule' },
-        { name: 'Grades', icon: FileText, href: '/dashboard/grades', active: pathname === '/dashboard/grades' },
-        { name: 'Profile', icon: User, href: '/dashboard/profile', active: pathname === '/dashboard/profile' },
-      ]
-    } else {
-      return [
-        { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard', active: pathname === '/dashboard' },
-        { name: 'Users', icon: Users, href: '/dashboard/admin/users', active: pathname === '/dashboard/admin/users' },
-        { name: 'Courses', icon: BookOpen, href: '/dashboard/admin/courses', active: pathname === '/dashboard/admin/courses' },
-        { name: 'Reports', icon: BarChart3, href: '/dashboard/admin/reports', active: pathname === '/dashboard/admin/reports' },
-        { name: 'Settings', icon: Settings, href: '/dashboard/admin/settings', active: pathname === '/dashboard/admin/settings' },
+        { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard/student', active: isActive('/dashboard/student') },
+        { name: 'Browse Subjects', icon: BookOpen, href: '/dashboard/courses', active: isActive('/dashboard/courses') },
+        { name: 'My Courses', icon: ClipboardList, href: '/dashboard/my-courses', active: isActive('/dashboard/my-courses') },
+        { name: 'Timetable', icon: Calendar, href: '/dashboard/timetable', active: isActive('/dashboard/timetable') },
+        { name: 'Attendance', icon: ClipboardCheck, href: '/dashboard/attendance', active: isActive('/dashboard/attendance') },
+        { name: 'Grades & GPA', icon: Award, href: '/dashboard/grades', active: isActive('/dashboard/grades') },
+        { name: 'Degree Curriculum', icon: Layers, href: '/dashboard/curriculum', active: isActive('/dashboard/curriculum') },
+        { name: 'Profile', icon: User, href: '/dashboard/profile', active: isActive('/dashboard/profile') },
       ]
     }
+    if (profile?.role === 'faculty') {
+      const items = [
+        { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard/faculty', active: isActive('/dashboard/faculty') && pathname === '/dashboard/faculty' },
+        { name: 'My Courses', icon: BookOpen, href: '/dashboard/faculty/courses', active: isActive('/dashboard/faculty/courses') },
+        { name: 'Class Roster', icon: GraduationCap, href: '/dashboard/faculty/students', active: isActive('/dashboard/faculty/students') },
+        { name: 'Grades', icon: FileText, href: '/dashboard/faculty/grades', active: isActive('/dashboard/faculty/grades') },
+        { name: 'Attendance', icon: ClipboardCheck, href: '/dashboard/faculty/attendance', active: isActive('/dashboard/faculty/attendance') },
+        { name: 'Schedule', icon: Calendar, href: '/dashboard/schedule', active: isActive('/dashboard/schedule') },
+        { name: 'Announcements', icon: Bell, href: '/dashboard/faculty/announcements', active: isActive('/dashboard/faculty/announcements') },
+        { name: 'Reports', icon: BarChart3, href: '/dashboard/faculty/reports', active: isActive('/dashboard/faculty/reports') },
+      ]
+      if (canAssignAdvisees(profile.faculty_role)) {
+        items.push({
+          name: 'My Advisees',
+          icon: UserCheck,
+          href: '/dashboard/faculty/advising',
+          active: isActive('/dashboard/faculty/advising'),
+        })
+      }
+      items.push({ name: 'Profile', icon: User, href: '/dashboard/profile', active: isActive('/dashboard/profile') })
+      return items
+    }
+    return [
+      { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard/admin', active: pathname === '/dashboard/admin' },
+      { name: 'Students', icon: GraduationCap, href: '/dashboard/admin/students', active: isActive('/dashboard/admin/students') },
+      { name: 'Departments', icon: Building2, href: '/dashboard/admin/departments', active: isActive('/dashboard/admin/departments') },
+      { name: 'Teachers', icon: Users, href: '/dashboard/admin/faculty', active: isActive('/dashboard/admin/faculty') },
+      { name: 'Users', icon: UserRound, href: '/dashboard/admin/users', active: isActive('/dashboard/admin/users') },
+      { name: 'Access Requests', icon: Inbox, href: '/dashboard/admin/access-requests', active: isActive('/dashboard/admin/access-requests') },
+      { name: 'Semesters', icon: CalendarRange, href: '/dashboard/admin/semesters', active: isActive('/dashboard/admin/semesters') },
+      { name: 'Courses', icon: BookOpen, href: '/dashboard/admin/courses', active: isActive('/dashboard/admin/courses') },
+      { name: 'Curriculum', icon: Layers, href: '/dashboard/admin/curriculum', active: isActive('/dashboard/admin/curriculum') },
+      { name: 'Enrollments', icon: ClipboardCheck, href: '/dashboard/admin/enrollments', active: isActive('/dashboard/admin/enrollments') },
+      { name: 'Advisor Recommendations', icon: UserCheck, href: '/dashboard/admin/advising-recommendations', active: isActive('/dashboard/admin/advising-recommendations') },
+      { name: 'Academic Records', icon: FileText, href: '/dashboard/admin/academic-records', active: isActive('/dashboard/admin/academic-records') },
+      { name: 'Schedules', icon: Calendar, href: '/dashboard/admin/timetables', active: isActive('/dashboard/admin/timetables') },
+      { name: 'Reports & Analytics', icon: BarChart3, href: '/dashboard/admin/reports', active: isActive('/dashboard/admin/reports') },
+      { name: 'Announcements', icon: Bell, href: '/dashboard/admin/announcements', active: isActive('/dashboard/admin/announcements') },
+      { name: 'Security', icon: Shield, href: '/dashboard/admin/security', active: isActive('/dashboard/admin/security') },
+      { name: 'Profile', icon: User, href: '/dashboard/profile', active: isActive('/dashboard/profile') },
+    ]
   }
 
   if (loading) {
@@ -229,7 +275,7 @@ export default function DashboardLayout({
                 <p className="text-sm font-medium truncate">
                   {profile?.first_name} {profile?.last_name}
                 </p>
-                <p className="text-xs text-slate-400 capitalize">{profile?.role}</p>
+                <p className="text-xs text-slate-400">{getRoleLabel(profile?.role)}</p>
               </div>
             )}
           </div>

@@ -1,5 +1,18 @@
 import { createSupabaseClient } from './client'
-import type { Faculty, Department, Course, Enrollment, Notification } from './types'
+import type {
+  Faculty,
+  Department,
+  Course,
+  Enrollment,
+  Notification,
+  UserProfile,
+  Timetable,
+  DayOfWeek,
+  AdvisorAssignment,
+  AcademicSemester,
+} from './types'
+import { isSemesterRegistrationActive } from '@/lib/semester/registration-window'
+import { detectTimetableConflicts } from '@/lib/timetable/conflicts'
 
 // Fetch all faculties
 export async function getFaculties(): Promise<Faculty[]> {
@@ -209,10 +222,37 @@ export async function dropCourse(enrollmentId: string): Promise<{ success: boole
   return { success: true }
 }
 
+export async function getAcademicSemesters(): Promise<AcademicSemester[]> {
+  const supabase = createSupabaseClient()
+  const { data, error } = await supabase
+    .from('academic_semesters')
+    .select('*')
+    .order('academic_year', { ascending: false })
+
+  if (error) {
+    console.error('Error fetching academic semesters:', error)
+    return []
+  }
+  return (data || []) as AcademicSemester[]
+}
+
+export async function isStudentRegistrationOpen(): Promise<boolean> {
+  const semesters = await getAcademicSemesters()
+  return semesters.some(isSemesterRegistrationActive)
+}
+
 // Enroll in a course
 export async function enrollInCourse(studentId: string, courseId: string): Promise<{ success: boolean; error?: string }> {
   const supabase = createSupabaseClient()
-  
+
+  const registrationOpen = await isStudentRegistrationOpen()
+  if (!registrationOpen) {
+    return {
+      success: false,
+      error: 'Semester registration is closed. Contact the registration office.',
+    }
+  }
+
   // Check if already enrolled
   const { data: existing } = await supabase
     .from('enrollments')
@@ -591,4 +631,298 @@ export async function getSemesterEnrollmentsCount(): Promise<number> {
   }
 
   return count || 0
+}
+
+// --- Admin & faculty management ---
+
+export async function getAllUserProfiles(): Promise<UserProfile[]> {
+  const supabase = createSupabaseClient()
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .select('*')
+    .order('last_name')
+
+  if (error) {
+    console.error('Error fetching users:', error)
+    return []
+  }
+  return data || []
+}
+
+export async function getUsersByRole(role: 'student' | 'faculty' | 'admin'): Promise<UserProfile[]> {
+  const supabase = createSupabaseClient()
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .select('*')
+    .eq('role', role)
+    .order('last_name')
+
+  if (error) return []
+  return data || []
+}
+
+export async function getAdvisorAssignmentsForAdvisor(
+  advisorId: string
+): Promise<AdvisorAssignment[]> {
+  const supabase = createSupabaseClient()
+  const { data, error } = await supabase
+    .from('advisor_assignments')
+    .select('*')
+    .eq('advisor_id', advisorId)
+    .order('created_at', { ascending: false })
+
+  if (error || !data?.length) return []
+
+  const studentIds = [...new Set(data.map((a) => a.student_id))]
+  const { data: students } = await supabase.from('user_profiles').select('*').in('id', studentIds)
+  const studentMap = new Map((students || []).map((s) => [s.id, s]))
+
+  return data.map((row) => ({
+    ...row,
+    student: studentMap.get(row.student_id),
+  }))
+}
+
+export async function getAdvisorCountsByFaculty(): Promise<Map<string, number>> {
+  const supabase = createSupabaseClient()
+  const { data, error } = await supabase.from('advisor_assignments').select('advisor_id')
+
+  const counts = new Map<string, number>()
+  if (error || !data) return counts
+  for (const row of data) {
+    counts.set(row.advisor_id, (counts.get(row.advisor_id) || 0) + 1)
+  }
+  return counts
+}
+
+export async function getAllCoursesAdmin(): Promise<Course[]> {
+  const supabase = createSupabaseClient()
+  const { data, error } = await supabase.from('courses').select('*').order('code')
+
+  if (error) return []
+  return data || []
+}
+
+export async function getFacultyCourses(instructorId: string): Promise<Course[]> {
+  const supabase = createSupabaseClient()
+  const { data, error } = await supabase
+    .from('courses')
+    .select('*')
+    .eq('instructor_id', instructorId)
+    .order('code')
+
+  if (error) return []
+  return data || []
+}
+
+export async function updateCourseInstructor(
+  courseId: string,
+  instructorId: string | null
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createSupabaseClient()
+  const { error } = await supabase
+    .from('courses')
+    .update({ instructor_id: instructorId })
+    .eq('id', courseId)
+
+  if (error) return { success: false, error: error.message }
+  return { success: true }
+}
+
+export async function assignStudentToCourse(
+  studentId: string,
+  courseId: string,
+  approvedById: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createSupabaseClient()
+
+  const { data: existing } = await supabase
+    .from('enrollments')
+    .select('id, status')
+    .eq('student_id', studentId)
+    .eq('course_id', courseId)
+    .maybeSingle()
+
+  if (existing && existing.status !== 'dropped') {
+    return { success: false, error: 'Student is already enrolled in this course' }
+  }
+
+  if (existing) {
+    const { error } = await supabase
+      .from('enrollments')
+      .update({
+        status: 'approved',
+        approved_by: approvedById,
+        approved_at: new Date().toISOString(),
+        dropped_at: null,
+      })
+      .eq('id', existing.id)
+    if (error) return { success: false, error: error.message }
+    return { success: true }
+  }
+
+  const { error } = await supabase.from('enrollments').insert([
+    {
+      student_id: studentId,
+      course_id: courseId,
+      status: 'approved',
+      approved_by: approvedById,
+      approved_at: new Date().toISOString(),
+    },
+  ])
+
+  if (error) return { success: false, error: error.message }
+  return { success: true }
+}
+
+export async function getEnrollmentsForCourses(courseIds: string[]): Promise<
+  Array<Enrollment & { student?: UserProfile; course?: Course }>
+> {
+  if (courseIds.length === 0) return []
+
+  const supabase = createSupabaseClient()
+  const { data: enrollments, error } = await supabase
+    .from('enrollments')
+    .select('*')
+    .in('course_id', courseIds)
+    .neq('status', 'dropped')
+    .order('created_at', { ascending: false })
+
+  if (error || !enrollments?.length) return []
+
+  const studentIds = [...new Set(enrollments.map((e) => e.student_id))]
+  const { data: students } = await supabase
+    .from('user_profiles')
+    .select('*')
+    .in('id', studentIds)
+
+  const studentMap = new Map((students || []).map((s) => [s.id, s]))
+  const { data: courses } = await supabase.from('courses').select('*').in('id', courseIds)
+  const courseMap = new Map((courses || []).map((c) => [c.id, c]))
+
+  return enrollments.map((e) => ({
+    ...e,
+    student: studentMap.get(e.student_id),
+    course: courseMap.get(e.course_id),
+  }))
+}
+
+export async function getFacultyTimetable(instructorId: string): Promise<
+  Array<{ timetable: Record<string, unknown>; course: Course }>
+> {
+  const courses = await getFacultyCourses(instructorId)
+  const courseIds = courses.map((c) => c.id)
+  if (courseIds.length === 0) return []
+
+  const supabase = createSupabaseClient()
+  const { data: timetables, error } = await supabase
+    .from('timetables')
+    .select('*')
+    .in('course_id', courseIds)
+    .order('day_of_week')
+    .order('start_time')
+
+  if (error || !timetables) return []
+
+  const courseMap = new Map(courses.map((c) => [c.id, c]))
+  return timetables.map((t) => ({
+    timetable: t,
+    course: courseMap.get(t.course_id as string)!,
+  }))
+}
+
+// --- Timetable management (admin) ---
+
+export async function getAllTimetablesWithCourses(): Promise<
+  Array<Timetable & { course: Course }>
+> {
+  const supabase = createSupabaseClient()
+  const { data: timetables, error } = await supabase
+    .from('timetables')
+    .select('*')
+    .order('day_of_week')
+    .order('start_time')
+
+  if (error || !timetables?.length) return []
+
+  const courseIds = [...new Set(timetables.map((t) => t.course_id))]
+  const { data: courses } = await supabase.from('courses').select('*').in('id', courseIds)
+  const courseMap = new Map((courses || []).map((c) => [c.id, c]))
+
+  return timetables
+    .map((t) => ({ ...t, course: courseMap.get(t.course_id) }))
+    .filter((row): row is Timetable & { course: Course } => !!row.course)
+}
+
+export async function createTimetableEntry(entry: {
+  course_id: string
+  day_of_week: DayOfWeek
+  start_time: string
+  end_time: string
+  room_number?: string
+  building?: string
+}): Promise<{ success: boolean; error?: string; conflicts?: string[] }> {
+  const supabase = createSupabaseClient()
+  const normalizeTime = (t: string) => (t.length === 5 ? `${t}:00` : t)
+
+  const startTime = normalizeTime(entry.start_time)
+  const endTime = normalizeTime(entry.end_time)
+
+  const [existingRows, courses] = await Promise.all([
+    getAllTimetablesWithCourses(),
+    getAllCoursesAdmin(),
+  ])
+  const coursesById = new Map(courses.map((c) => [c.id, c]))
+
+  const conflicts = detectTimetableConflicts(
+    {
+      course_id: entry.course_id,
+      day_of_week: entry.day_of_week,
+      start_time: startTime,
+      end_time: endTime,
+      room_number: entry.room_number,
+      building: entry.building,
+    },
+    existingRows,
+    coursesById
+  )
+
+  if (conflicts.length > 0) {
+    return {
+      success: false,
+      error: conflicts.map((c) => c.message).join(' '),
+      conflicts: conflicts.map((c) => c.message),
+    }
+  }
+
+  const row: Record<string, unknown> = {
+    course_id: entry.course_id,
+    day_of_week: entry.day_of_week,
+    start_time: startTime,
+    end_time: endTime,
+  }
+
+  if (entry.room_number?.trim()) row.room_number = entry.room_number.trim()
+  if (entry.building?.trim()) row.building = entry.building.trim()
+
+  const { error } = await supabase.from('timetables').insert([row])
+
+  if (error) {
+    if (error.message.includes('building')) {
+      return {
+        success: false,
+        error:
+          'Missing building column in database. Run database/timetables-schema.sql in Supabase SQL Editor.',
+      }
+    }
+    return { success: false, error: error.message }
+  }
+  return { success: true }
+}
+
+export async function deleteTimetableEntry(id: string): Promise<{ success: boolean; error?: string }> {
+  const supabase = createSupabaseClient()
+  const { error } = await supabase.from('timetables').delete().eq('id', id)
+  if (error) return { success: false, error: error.message }
+  return { success: true }
 }

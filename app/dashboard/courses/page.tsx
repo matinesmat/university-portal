@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createSupabaseClient } from '@/lib/supabase/client'
-import { getCourses, getFaculties, getAllDepartments, enrollInCourse, getStudentEnrollments } from '@/lib/supabase/queries'
+import { getCourses, getFaculties, getAllDepartments, getStudentEnrollments } from '@/lib/supabase/queries'
 import type { Course, Faculty, Department, Enrollment } from '@/lib/supabase/types'
 import {
   Search,
@@ -27,7 +27,6 @@ export default function CourseRegistrationPage() {
   const [departments, setDepartments] = useState<Department[]>([])
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
   const [loading, setLoading] = useState(true)
-  const [enrolling, setEnrolling] = useState<string | null>(null)
   const [user, setUser] = useState<any>(null)
   const [profile, setProfile] = useState<any>(null)
 
@@ -43,7 +42,6 @@ export default function CourseRegistrationPage() {
     const loadData = async () => {
       const supabase = createSupabaseClient()
       
-      // Get user session
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) {
         router.push('/auth/login')
@@ -52,20 +50,21 @@ export default function CourseRegistrationPage() {
 
       setUser(session.user)
 
-      // Get user profile
       const { data: profileData } = await supabase
         .from('user_profiles')
         .select('*')
         .eq('id', session.user.id)
         .single()
 
+      if (profileData?.role !== 'student') {
+        router.replace('/dashboard')
+        return
+      }
+
       if (profileData) {
         setProfile(profileData)
-        // Load enrollments if student
-        if (profileData.role === 'student') {
-          const enrolls = await getStudentEnrollments(session.user.id)
-          setEnrollments(enrolls)
-        }
+        const enrolls = await getStudentEnrollments(session.user.id)
+        setEnrollments(enrolls)
       }
 
       // Load faculties and departments
@@ -101,25 +100,6 @@ export default function CourseRegistrationPage() {
     loadCourses()
   }, [searchQuery, selectedFaculty, selectedDepartment, selectedLevel, selectedSemester])
 
-  const handleEnroll = async (courseId: string) => {
-    if (!user || profile?.role !== 'student') return
-
-    setEnrolling(courseId)
-    const result = await enrollInCourse(user.id, courseId)
-
-    if (result.success) {
-      // Reload enrollments
-      const enrolls = await getStudentEnrollments(user.id)
-      setEnrollments(enrolls)
-      // Reload courses to update enrollment counts
-      await loadCourses()
-    } else {
-      alert(result.error || 'Failed to enroll in course')
-    }
-
-    setEnrolling(null)
-  }
-
   const isEnrolled = (courseId: string) => {
     return enrollments.some(e => e.course_id === courseId && e.status !== 'dropped')
   }
@@ -151,8 +131,10 @@ export default function CourseRegistrationPage() {
         <div className="max-w-7xl mx-auto px-6 py-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h1 className="text-3xl font-bold text-slate-900">Course Registration</h1>
-              <p className="text-slate-600 mt-1">Browse and register for available courses</p>
+              <h1 className="text-3xl font-bold text-slate-900">Browse Subjects</h1>
+              <p className="text-slate-600 mt-1">
+                Search courses by faculty, semester, and level. Enrollment is assigned by your advisor or registration office.
+              </p>
             </div>
             <button
               onClick={() => setShowFilters(!showFilters)}
@@ -341,29 +323,10 @@ export default function CourseRegistrationPage() {
                       </div>
                     ) : (
                       <div className="flex items-center justify-between">
-                        <div>
-                          {isFull ? (
-                            <span className="text-sm text-red-600 font-medium">Course Full</span>
-                          ) : (
-                            <span className="text-sm text-slate-600">
-                              {availableSeats} seats available
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          onClick={() => handleEnroll(course.id)}
-                          disabled={isFull || enrolling === course.id}
-                          className="px-4 py-2 bg-primary-600 text-white text-sm font-medium rounded-lg hover:bg-primary-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors flex items-center gap-2"
-                        >
-                          {enrolling === course.id ? (
-                            <>
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                              Enrolling...
-                            </>
-                          ) : (
-                            'Enroll'
-                          )}
-                        </button>
+                        <span className="text-sm text-slate-600">
+                          {isFull ? 'Course full' : `${availableSeats} seats available`}
+                        </span>
+                        <span className="text-xs text-slate-500 italic">Contact advisor to enroll</span>
                       </div>
                     )}
                   </div>
